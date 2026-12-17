@@ -177,10 +177,14 @@ class Listener(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                // Concedi una pausa per pensare prima di chiudere la frase.
+                // Shorter end-of-speech pause: the answer starts sooner (was 1.5 s).
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    1_500L,
+                    END_OF_SPEECH_SILENCE_MS,
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    END_OF_SPEECH_SILENCE_MS,
                 )
               }
           sr.startListening(intent)
@@ -199,6 +203,9 @@ class Listener(private val context: Context) {
 
   companion object {
     private const val TAG = "Listener"
+
+    /** Silence after the last word before the question is sent. */
+    private const val END_OF_SPEECH_SILENCE_MS = 800L
   }
 }
 

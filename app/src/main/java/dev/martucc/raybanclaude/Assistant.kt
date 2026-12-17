@@ -205,7 +205,11 @@ object Assistant {
     profile = Profile.get(appContext)
     mind = Mind(brain, profile, store)
     brain.memoryBlock = { profile.promptBlock() }
-    brain.onConversationEnd = { turns -> scope.launch(Dispatchers.IO) { runCatching { mind.digest(turns) } } }
+    // With a custom server (relay), the memory digest would be sent there as an extra request
+    // after every conversation: skip it.
+    brain.onConversationEnd = { turns ->
+      if (!store.isLocal) scope.launch(Dispatchers.IO) { runCatching { mind.digest(turns) } }
+    }
     toolbox = Toolbox(appContext, voiceUi, phone, location, memory, reminders, profile)
     Reminders.ensureChannel(appContext)
     Chime.init(appContext)
@@ -835,7 +839,9 @@ object Assistant {
     val prompt = if (context != null) "[$context]\n$question" else question
     val rawAnswer =
         try {
-          val where = runCatching { location.current()?.describe() }.getOrNull()
+          // A custom server (relay) does not use the location: skip the lookup, which can wait
+          // up to 4 seconds for a GPS fix before every question.
+          val where = if (store.isLocal) null else runCatching { location.current()?.describe() }.getOrNull()
           brain.ask(prompt, toolbox.all(), where) { s -> _ui.update { it.copy(status = s) } }
         } catch (e: CancellationException) {
           throw e
@@ -955,8 +961,10 @@ object Assistant {
       return
     }
     if (router.routed) {
-      router.release()
-      delay(SCO_RELEASE_MS)
+      // Fast path: answer on the glasses' call channel that is already open, instead of closing
+      // it and waiting for the music channel. Lower audio quality, but the voice starts at once.
+      speaker.speak(text, overCall = true)
+      return
     }
     speaker.speak(text, overCall = false)
   }
@@ -988,6 +996,5 @@ object Assistant {
     _ui.update { it.copy(phase = phase, status = status) }
   }
 
-  private const val SCO_RELEASE_MS = 500L
   private const val TRANSLATOR_SILENT_ROUNDS = 6
 }
