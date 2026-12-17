@@ -132,9 +132,15 @@ class Listener(private val context: Context) {
         }
         val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also { recognizer = it }
         suspendCancellableCoroutine { cont ->
+          // Early send: Android's own end-of-speech detection is slow, so the question is sent as
+          // soon as the transcribed words have stopped changing for STABLE_PARTIAL_MS.
+          val handler = android.os.Handler(android.os.Looper.getMainLooper())
+          var lastPartial = ""
+          var settle: Runnable? = null
           sr.setRecognitionListener(
               object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
+                  settle?.let { handler.removeCallbacks(it) }
                   val text =
                       results
                           ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -144,13 +150,26 @@ class Listener(private val context: Context) {
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                  partialResults
-                      ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                      ?.firstOrNull()
-                      ?.let(onPartial)
+                  val text =
+                      partialResults
+                          ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                          ?.firstOrNull() ?: return
+                  onPartial(text)
+                  if (text.isBlank() || text == lastPartial) return
+                  lastPartial = text
+                  settle?.let { handler.removeCallbacks(it) }
+                  val fire = Runnable {
+                    if (cont.isActive) {
+                      runCatching { sr.cancel() }
+                      cont.resume(lastPartial)
+                    }
+                  }
+                  settle = fire
+                  handler.postDelayed(fire, STABLE_PARTIAL_MS)
                 }
 
                 override fun onError(error: Int) {
+                  settle?.let { handler.removeCallbacks(it) }
                   Log.d(TAG, "SpeechRecognizer error $error")
                   if (cont.isActive) cont.resume(null)
                 }
@@ -188,7 +207,10 @@ class Listener(private val context: Context) {
                 )
               }
           sr.startListening(intent)
-          cont.invokeOnCancellation { runCatching { sr.cancel() } }
+          cont.invokeOnCancellation {
+            settle?.let { handler.removeCallbacks(it) }
+            runCatching { sr.cancel() }
+          }
         }
       }
 
@@ -206,6 +228,9 @@ class Listener(private val context: Context) {
 
     /** Silence after the last word before the question is sent. */
     private const val END_OF_SPEECH_SILENCE_MS = 800L
+
+    /** How long the transcribed words must stay unchanged before the question is sent early. */
+    private const val STABLE_PARTIAL_MS = 900L
   }
 }
 
